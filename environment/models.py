@@ -1,5 +1,6 @@
 from pydantic import BaseModel, Field
 from typing import List, Dict, Any, Optional
+from typing import Optional # Ensure this is imported
 
 class InventoryItem(BaseModel):
     sku: str
@@ -30,8 +31,10 @@ class StepResult(BaseModel):
     done: bool
     info: Dict[str, Any]
 
+
 class ResetRequest(BaseModel):
-    task_id: str
+    # Change this line to include a default
+    task_id: Optional[str] = "optimize_reorder"
 
 class GradeRequest(BaseModel):
     session_id: str

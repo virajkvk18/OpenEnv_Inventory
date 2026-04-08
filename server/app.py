@@ -1,47 +1,87 @@
-import sys
-import os
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Body, Query
+from typing import Optional, List, Dict, Any
+from environment.models import InventoryObservation, ResetRequest, RestockAction
+from environment.inventory_env import InventoryEnvironment
 
-# Add the root directory to sys.path so it can find the 'environment' package
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-from environment.models import ResetRequest, RestockAction, GradeRequest, InventoryObservation, StepResult, GradeResult
-from environment.inventory_env import InventoryEnvironment, _SESSIONS
-from environment.tasks import list_tasks, grade
-
-app = FastAPI(title="Inventory OpenEnv")
+# 1. Initialize the Environment
 ENV = InventoryEnvironment()
 
+# 2. Create the FastAPI app
+app = FastAPI(
+    title="Inventory Restock OpenEnv",
+    version="1.0.0",
+    docs_url="/", # Swagger UI at root
+    redoc_url=None
+)
+
+# --- REQUIRED OPENENV ENDPOINTS ---
+
+@app.get("/health")
+async def health():
+    return {"status": "ok"}
+
+@app.get("/metadata")
+async def metadata():
+    return {
+        "title": "Inventory Restock Simulation",
+        "description": "An environment for optimizing warehouse restocking levels against variable demand.",
+        "author": "Viraj",
+        "version": "1.0.0",
+        "category": "Supply Chain"
+    }
+
+@app.get("/schema")
+async def schema():
+    # Returns the JSON schema of your observation model
+    return InventoryObservation.model_json_schema()
+
 @app.get("/tasks")
-async def get_tasks(): 
-    return list_tasks()
+async def tasks():
+    # The 3 tasks required for the project
+    return [
+        {"id": "identify_low_stock", "name": "Identify Low Stock", "difficulty": "easy"},
+        {"id": "predict_demand", "name": "Predict Demand", "difficulty": "medium"},
+        {"id": "optimize_reorder", "name": "Optimize Reorder Strategy", "difficulty": "hard"}
+    ]
+
+@app.get("/state", response_model=InventoryObservation)
+async def state(session_id: str = Query(...)):
+    try:
+        return ENV.state(session_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Session not found.")
 
 @app.post("/reset", response_model=InventoryObservation)
-async def reset(config: ResetRequest): 
+async def reset(config: Optional[ResetRequest] = Body(None)): 
+    if config is None:
+        config = ResetRequest(task_id="optimize_reorder")
     return ENV.reset(config)
 
-@app.post("/step/{session_id}", response_model=StepResult)
+@app.post("/step", response_model=InventoryObservation)
 async def step(session_id: str, action: RestockAction):
-    if session_id not in _SESSIONS: 
-        raise HTTPException(status_code=404, detail="Session not found")
-    return ENV.step(session_id, action)
+    try:
+        # result is a StepResult object; we return the observation part
+        result = ENV.step(session_id, action)
+        return result.observation
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Session not found.")
 
-@app.get("/state/{session_id}", response_model=InventoryObservation)
-async def state(session_id: str):
-    if session_id not in _SESSIONS: 
-        raise HTTPException(status_code=404, detail="Session not found")
-    return ENV.state(session_id)
+@app.post("/mcp")
+async def mcp():
+    # Model Context Protocol - returns tool definitions for LLMs
+    return {
+        "tools": [
+            {"name": "reset", "description": "Reset the inventory environment"},
+            {"name": "step", "description": "Place restocking orders for the day"},
+            {"name": "state", "description": "Get current inventory status"}
+        ]
+    }
 
-@app.post("/grade", response_model=GradeResult)
-async def grade_task(req: GradeRequest): 
-    return grade(req)
+# --- ENTRY POINT ---
 
-# The validator specifically requires this main() function
 def main():
     import uvicorn
-    # Use the app object directly
     uvicorn.run(app, host="0.0.0.0", port=7860)
 
-# The validator requires this callable check
 if __name__ == "__main__":
     main()
